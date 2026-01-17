@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ImageFlow AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jsrsasign/10.5.25/jsrsasign-all-min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background: #000; color: white; margin: 0; overflow: hidden; }
+        #intro { position: fixed; inset: 0; background: #000; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity 1s ease-in-out; }
+        .glass { background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.1); }
+        .accent { background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%); }
+        #main { opacity: 0; transform: translateY(20px); transition: all 0.8s ease-out; }
+        .loaded #main { opacity: 1; transform: translateY(0); }
+        .loaded { overflow-y: auto; }
+        .loader { border: 2px solid rgba(255,255,255,0.1); border-top: 2px solid #6366f1; border-radius: 50%; width: 20px; height: 20px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4">
+
+    <!-- Cinematic Splash Screen -->
+    <div id="intro">
+        <div class="w-16 h-16 accent rounded-2xl mb-4 shadow-[0_0_40px_rgba(99,102,241,0.6)] flex items-center justify-center">
+            <svg class="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        </div>
+        <h1 class="text-3xl font-black italic tracking-tighter">IMAGEFLOW <span class="text-indigo-500">AI</span></h1>
+        <p id="loadText" class="text-slate-500 text-[10px] tracking-[0.5em] uppercase mt-4">Initializing Engine</p>
+    </div>
+
+    <!-- Main Content -->
+    <div id="main" class="max-w-md w-full my-6">
+        <div class="glass rounded-[2.5rem] p-6 shadow-2xl space-y-6">
+            <div class="flex justify-between items-center">
+                <h2 class="text-xl font-bold tracking-tight italic text-indigo-400">ImageFlow AI</h2>
+                <div class="h-2 w-2 rounded-full bg-green-500 animate-pulse"></div>
+            </div>
+
+            <div id="dropzone" class="relative h-52 border-2 border-dashed border-slate-700 rounded-3xl flex flex-col items-center justify-center cursor-pointer bg-slate-900/40 overflow-hidden group">
+                <input type="file" id="imageInput" class="hidden" accept="image/*">
+                <img id="preview" class="absolute inset-0 w-full h-full object-cover hidden">
+                <div id="uploadUI" class="text-center transition-transform group-hover:scale-110">
+                    <p class="text-xs font-bold text-slate-500 uppercase tracking-widest">Add Frame</p>
+                </div>
+            </div>
+
+            <textarea id="prompt" rows="3" class="w-full bg-slate-900/80 border border-slate-800 rounded-2xl p-4 text-sm focus:ring-2 focus:ring-indigo-500 outline-none placeholder-slate-700" placeholder="e.g. Cinematic zoom, realistic water movement..."></textarea>
+
+            <div class="grid grid-cols-2 gap-3">
+                <select id="duration" class="bg-slate-900 border border-slate-800 rounded-xl p-3 text-xs text-slate-400 outline-none"><option value="5">5 Seconds</option><option value="10">10 Seconds</option></select>
+                <select id="ratio" class="bg-slate-900 border border-slate-800 rounded-xl p-3 text-xs text-slate-400 outline-none"><option value="16:9">16:9 Wide</option><option value="9:16">9:16 Story</option></select>
+            </div>
+
+            <button id="genBtn" class="w-full accent py-4 rounded-2xl font-bold text-white shadow-xl active:scale-95 transition-all">Animate with AI</button>
+
+            <div id="statusBox" class="hidden p-4 bg-indigo-500/10 border border-indigo-500/20 rounded-2xl flex items-center gap-4">
+                <div class="loader"></div>
+                <div>
+                    <p id="statusMain" class="text-[11px] font-bold text-indigo-400 uppercase">Processing Task</p>
+                    <p class="text-[9px] text-slate-500">May take 1-3 minutes</p>
+                </div>
+            </div>
+
+            <div id="resultBox" class="hidden space-y-4 animate-fade-in">
+                <video id="outputVideo" controls class="w-full rounded-2xl border border-slate-800 bg-black"></video>
+                <a id="downloadLink" download="ai-video.mp4" class="block w-full py-4 text-center rounded-2xl bg-white text-black text-xs font-black uppercase tracking-widest">Save to Device</a>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // API CONFIG (Using your Key)
+        const CREDENTIALS = "a9c84245-2fab-40f0-8a72-7d1b5ca97207:65c3a22a0cc177af13c27b92fce092c1";
+        const [AK, SK] = CREDENTIALS.split(':');
+        
+        // CORSPROXY is the magic that fixes the Fetch Error
+        const PROXY = "https://corsproxy.io/?";
+        const API_URL = "https://api-singapore.klingai.com/v1/videos/image-to-video";
+
+        // Intro Logic
+        window.onload = () => {
+            setTimeout(() => {
+                document.getElementById('intro').style.opacity = '0';
+                document.body.classList.add('loaded');
+                setTimeout(() => document.getElementById('intro').remove(), 1000);
+            }, 3000);
+        };
+
+        const imageInput = document.getElementById('imageInput');
+        const preview = document.getElementById('preview');
+        let base64Image = null;
+
+        document.getElementById('dropzone').onclick = () => imageInput.click();
+        imageInput.onchange = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (f) => {
+                base64Image = f.target.result.split(',')[1];
+                preview.src = f.target.result;
+                preview.classList.remove('hidden');
+                document.getElementById('uploadUI').classList.add('hidden');
+            };
+            reader.readAsDataURL(file);
+        };
+
+        function generateToken() {
+            const header = { alg: "HS256", typ: "JWT" };
+            const now = Math.floor(Date.now() / 1000);
+            const payload = { iss: AK, exp: now + 1800, nbf: now - 5 };
+            return KJUR.jws.JWS.sign("HS256", JSON.stringify(header), JSON.stringify(payload), {utf8: SK});
+        }
+
+        async function startGeneration() {
+            const prompt = document.getElementById('prompt').value;
+            if (!base64Image || !prompt) return alert("Please upload an image and add a prompt.");
+
+            const btn = document.getElementById('genBtn');
+            const status = document.getElementById('statusBox');
+            btn.disabled = true;
+            status.classList.remove('hidden');
+            document.getElementById('resultBox').classList.add('hidden');
+
+            try {
+                const token = generateToken();
+                // Fetch call with Proxy to bypass CORS Fetch Error
+                const response = await fetch(PROXY + encodeURIComponent(API_URL), {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        model: "kling-v1",
+                        image: base64Image,
+                        prompt: prompt,
+                        duration: document.getElementById('duration').value,
+                        aspect_ratio: document.getElementById('ratio').value
+                    })
+                });
+
+                const data = await response.json();
+                if (data.code !== 0) throw new Error(data.message);
+                
+                poll(data.data.task_id, token);
+            } catch (err) {
+                alert("Fetch Error: Check your internet or API credits. Proxy error: " + err.message);
+                btn.disabled = false;
+                status.classList.add('hidden');
+            }
+        }
+
+        async function poll(id, token) {
+            document.getElementById('statusMain').innerText = "AI is Rendering...";
+            const timer = setInterval(async () => {
+                try {
+                    const res = await fetch(PROXY + encodeURIComponent(`${API_URL}/${id}`), {
+                        headers: { 'Authorization': `Bearer ${token}` }
+                    });
+                    const check = await res.json();
+                    if (check.data.task_status === "succeed") {
+                        clearInterval(timer);
+                        document.getElementById('resultBox').classList.remove('hidden');
+                        document.getElementById('statusBox').classList.add('hidden');
+                        document.getElementById('outputVideo').src = check.data.task_result.videos[0].url;
+                        document.getElementById('downloadLink').href = check.data.task_result.videos[0].url;
+                        document.getElementById('genBtn').disabled = false;
+                    } else if (check.data.task_status === "failed") {
+                        clearInterval(timer);
+                        alert("Generation failed. Try another prompt.");
+                        btn.disabled = false;
+                        status.classList.add('hidden');
+                    }
+                } catch (e) {}
+            }, 6000);
+        }
+
+        document.getElementById('genBtn').onclick = startGeneration;
+    </script>
+</body>
+</html>
